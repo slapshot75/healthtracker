@@ -566,6 +566,22 @@
 
     <div class="tab-box">
       <div class="tab-panel active">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <div class="history-title">Aktivität</div>
+            <div class="history-sub">Freier kcal-Wert je Tag (z. B. Schwimmen, Gartenarbeit) – wird wie Gehrechner und Indoor-Rad zum Verbrauch addiert. Leer lassen entfernt den Wert.</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <input type="date" id="sum-activity-date" onchange="showActivityInput()" style="width:150px;font-size:13px;">
+            <input type="number" id="sum-activity" min="0" max="20000" step="10" inputmode="numeric" placeholder="z. B. 300" onchange="saveActivity()" style="width:120px;font-size:13px;">
+            <span style="font-size:13px;color:var(--text2);">kcal</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-box">
+      <div class="tab-panel active">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:1.25rem;">
           <div>
             <div class="history-title">Verlauf</div>

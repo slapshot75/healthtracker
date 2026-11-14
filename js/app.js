@@ -764,6 +764,16 @@ let _baseBurn = (() => {
   } catch (e) {}
   return { value: null, ts: 0 };
 })();
+
+// Aktivität (freier kcal-Wert je Tag): { days: { 'YYYY-MM-DD': kcal }, ts } – liegt in purin_today.settings
+const ACTIVITY_KEY = 'purin_activity';
+let _activity = (() => {
+  try {
+    const s = JSON.parse(localStorage.getItem(ACTIVITY_KEY) || 'null');
+    if (s && typeof s === 'object' && s.days && typeof s.days === 'object') return { days: s.days, ts: s.ts || 0 };
+  } catch (e) {}
+  return { days: {}, ts: 0 };
+})();
 const KCAL_LIMIT    = 2000;
 const PROTEIN_LIMIT = 75;
 const CARBS_LIMIT   = 250;
@@ -1782,6 +1792,7 @@ function currentSyncSettings() {
   return {
     purin_limit: _limitSettings.limit, purin_limit_ts: _limitSettings.ts,
     base_burn: _baseBurn.value, base_burn_ts: _baseBurn.ts,
+    activity: _activity.days, activity_ts: _activity.ts,
   };
 }
 
@@ -1809,6 +1820,50 @@ function saveBaseBurn() {
   showBaseBurnInput();
   showToast(value == null ? 'Grundverbrauch entfernt' : '✓ Grundverbrauch gespeichert');
   dbAutoSave(() => SupabaseSync.saveSettings(currentSyncSettings()));
+}
+
+// Aktivität: Feld zeigt den Wert des gewählten Tages (Standard: heute)
+function showActivityInput() {
+  const dateEl = document.getElementById('sum-activity-date');
+  const el     = document.getElementById('sum-activity');
+  if (!dateEl || !el) return;
+  if (!dateEl.value) dateEl.value = toISO(new Date());
+  el.value = _activity.days[dateEl.value] ?? '';
+}
+
+// Aktivität vom Server übernehmen, wenn deren Zeitstempel neuer ist
+function applyRemoteActivity(settings) {
+  const ts = settings?.activity_ts || 0;
+  if (!ts || ts <= _activity.ts) return;
+  const days = (settings.activity && typeof settings.activity === 'object') ? settings.activity : {};
+  _activity = { days, ts };
+  try { localStorage.setItem(ACTIVITY_KEY, JSON.stringify(_activity)); } catch (e) {}
+  showActivityInput();
+}
+
+function saveActivity() {
+  const dateEl = document.getElementById('sum-activity-date');
+  const el     = document.getElementById('sum-activity');
+  const day = dateEl.value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { showToast('⚠ Bitte ein Datum wählen', 3000); return; }
+  const val = parseFloat(el.value);
+  const value = (el.value === '' || !(val > 0)) ? null : Math.round(val);
+  const days = { ..._activity.days };
+  if (value == null) delete days[day]; else days[day] = value;
+  const prev = _activity;
+  _activity = { days, ts: Date.now() };
+  try { localStorage.setItem(ACTIVITY_KEY, JSON.stringify(_activity)); } catch (e) { _activity = prev; showToast('⚠ Speichern fehlgeschlagen', 3000); return; }
+  showActivityInput();
+  showToast(value == null ? 'Aktivität entfernt' : '✓ Aktivität gespeichert');
+  dbAutoSave(() => SupabaseSync.saveSettings(currentSyncSettings()));
+  if (document.getElementById('page-summary')?.classList.contains('active')) renderSummary();
+}
+
+// Aktivität als Verbrauchs-Zeilen (wie Gehrechner/Indoor) für buildSummaryDaily
+function activityBurnRows() {
+  return Object.entries(_activity.days)
+    .filter(([d, kcal]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && Number(kcal) > 0)
+    .map(([d, kcal]) => ({ ts: new Date(d + 'T00:00:00').getTime(), data: { kcal: Number(kcal) } }));
 }
 
 // Lokales Datum als YYYY-MM-DD (ohne UTC-Verschiebung, passt zu getDayTs)
@@ -1967,6 +2022,7 @@ function renderSummaryChart() {
 
 async function renderSummary() {
   showBaseBurnInput();
+  showActivityInput();
   const status = document.getElementById('sum-status');
   const fmt    = n => Math.round(n).toLocaleString('de-DE');
   const set = (id, text) => { document.getElementById(id).textContent = text; };
@@ -1991,11 +2047,12 @@ async function renderSummary() {
     ]);
     if (![days, today, walks, indoor].every(Array.isArray)) throw new Error('Unerwartete Antwort');
     applyRemoteBaseBurn(today[0]?.settings);
+    applyRemoteActivity(today[0]?.settings);
 
     // Tageswerte einmal bilden; Karten und Verlauf nutzen dieselben Zahlen.
     // Heute kommt aus purin_today (Live-Stand), vergangene Tage aus purin_history – kein Doppelzählen.
-    // Verbrauch = Grundverbrauch (falls gesetzt) + Gehrechner- und Indoor-Einheiten je Tag.
-    const burnRows = [...walks, ...indoor];
+    // Verbrauch = Grundverbrauch (falls gesetzt) + Gehrechner-, Indoor- und Aktivitäts-Werte je Tag.
+    const burnRows = [...walks, ...indoor, ...activityBurnRows()];
     summaryDaily = buildSummaryDaily(days, today, burnRows);
     const todayMs     = getDayTs();
     const sumMap      = m => [...m.values()].reduce((s, v) => s + v, 0);
@@ -2623,7 +2680,7 @@ async function syncDownload() {
     markIndoorSynced();
 
     // Limit vor dem Tagesverbrauch übernehmen: sonst schreibt saveToStorage() den alten lokalen Wert zurück
-    if (todayRows?.length) { applyRemoteLimit(todayRows[0].settings); applyRemoteBaseBurn(todayRows[0].settings); }
+    if (todayRows?.length) { applyRemoteLimit(todayRows[0].settings); applyRemoteBaseBurn(todayRows[0].settings); applyRemoteActivity(todayRows[0].settings); }
 
     // Restore today — server always wins (nur wenn Daten von heute)
     if (todayRows?.length) {
@@ -2693,6 +2750,7 @@ async function liveRefresh() {
           try { localStorage.setItem(ITEMS_DATE_KEY, dateKey); } catch(e) {}
           applyRemoteLimit(row.settings);
           applyRemoteBaseBurn(row.settings);
+          applyRemoteActivity(row.settings);
           renderTracker();
         }
       } else if (todayRows !== null && trackerItems.length > 0) {

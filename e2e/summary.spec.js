@@ -194,3 +194,48 @@ test('altes Kalorienziel auf dem Server wird ignoriert und beim Speichern nicht 
   expect(patch.body.settings).not.toHaveProperty('kcal_goal_ts');
   expect(await page.locator('#sum-goal').count()).toBe(0);
 });
+
+// Aktivität: freier kcal-Wert je Tag, wird wie Gehen/Rad zum Verbrauch addiert.
+// Handgerechnet mit SERVER: früher 500 Einheiten + 400 Aktivität = 900; heute 250 + 150 = 400.
+// Gesamt verbraucht 1.300, Differenz 2.400 − 1.300 = +1.100; heute 600 − 400 = +200.
+test.describe('Gesamtverbrauch – Aktivität', () => {
+  test('Aktivität aus dem Server wird je Tag addiert (Karten und Verlauf)', async ({ page }) => {
+    const earlierIso = '2026-06-12';
+    const server = {
+      ...SERVER,
+      purin_today: [{ ...SERVER.purin_today[0], settings: { activity: { [earlierIso]: 400, '2026-06-15': 150 }, activity_ts: 5000 } }],
+    };
+    await setupSupabase(page, server);
+    await openSummary(page);
+
+    await expect(page.locator('#sum-burned')).toHaveText('1.300');
+    await expect(page.locator('#sum-balance')).toHaveText('+1.100');
+    await expect(page.locator('#sum-today-burned')).toHaveText('400');
+    await expect(page.locator('#sum-today-balance')).toHaveText('+200');
+    await expect(page.locator('#sum-activity-date')).toHaveValue('2026-06-15');
+    await expect(page.locator('#sum-activity')).toHaveValue('150');
+
+    await page.fill('#sum-activity-date', earlierIso);
+    await page.locator('#sum-activity-date').dispatchEvent('change');
+    await expect(page.locator('#sum-activity')).toHaveValue('400');
+
+    const series = await page.evaluate(() => summaryChartInstance.data.datasets.map((d) => d.data));
+    expect(series).toEqual([[1800, 600], [900, 400]]);
+  });
+
+  test('Speichern schreibt activity in die settings-Spalte und zählt sofort', async ({ page }) => {
+    const requests = await setupSupabase(page, { ...SERVER, 'PATCH:purin_today': [{ user_id: 'mario' }] });
+    await openSummary(page);
+    requests.length = 0;
+
+    await page.fill('#sum-activity', '320');
+    await page.locator('#sum-activity').dispatchEvent('change');
+
+    await expect.poll(() => writesTo(requests, 'purin_today').length).toBe(1);
+    const [patch] = writesTo(requests, 'purin_today');
+    expect(Object.keys(patch.body)).toEqual(['settings']);
+    expect(patch.body.settings.activity).toEqual({ '2026-06-15': 320 });
+    expect(typeof patch.body.settings.activity_ts).toBe('number');
+    await expect(page.locator('#sum-today-burned')).toHaveText('570');
+  });
+});
