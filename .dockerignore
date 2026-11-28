@@ -11,7 +11,9 @@ playwright-report
 test-results
 selfhost/*
 !selfhost/web
-supabase
+!selfhost/db
+supabase/*
+!supabase/*.sql
 scripts
 **/.env
 **/local-config.js

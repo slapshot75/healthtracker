@@ -4,7 +4,10 @@ name: healthtracker
 
 services:
   db:
-    image: supabase/postgres:15.8.1.085
+    build:
+      context: ..
+      dockerfile: selfhost/db/Dockerfile
+    image: healthtracker-db
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -12,10 +15,6 @@ services:
       AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
     volumes:
       - db-data:/var/lib/postgresql/data
-      - ./db/init/00-roles.sh:/docker-entrypoint-initdb.d/00-roles.sh:ro
-      - ../supabase/supabase_setup.sql:/docker-entrypoint-initdb.d/10-setup.sql:ro
-      - ../supabase/2026-11-09-indoor-history.sql:/docker-entrypoint-initdb.d/15-indoor-history.sql:ro
-      - ../supabase/2026-11-09-auth-rls.sql:/docker-entrypoint-initdb.d/20-auth-rls.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 5s
