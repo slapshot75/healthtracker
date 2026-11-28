@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Healthtracker Infrastruktur</title>
+<style>
+  :root {
+    /* Layout: eine Spalte, Diagramm oben, dann Ablauf, Keys, Betrieb */
+    --bg: #f6f5f1; --surface: #ffffff; --fg: #1d1f22; --muted: #5d6268;
+    --line: #dcdad3; --accent: #1f6f78; --accent-soft: #e2f0f1;
+    --warn: #8a5a00; --warn-soft: #fbf1dc; --code: #efeee9;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141618; --surface: #1d2023; --fg: #e9e8e4; --muted: #a2a7ad;
+      --line: #2e3337; --accent: #6cc3cc; --accent-soft: #1d3436;
+      --warn: #e7b65c; --warn-soft: #3a2e14; --code: #262a2e;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141618; --surface: #1d2023; --fg: #e9e8e4; --muted: #a2a7ad;
+    --line: #2e3337; --accent: #6cc3cc; --accent-soft: #1d3436;
+    --warn: #e7b65c; --warn-soft: #3a2e14; --code: #262a2e;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 15px/1.6 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 24px 48px;
+  }
+  main { max-width: 900px; margin: 0 auto; }
+  h1, h2, h3 { font-family: "Space Grotesk", "Inter", system-ui, sans-serif; line-height: 1.25; text-wrap: balance; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 20px 0 8px; }
+  p, li { max-width: 68ch; }
+  .lead { color: var(--muted); margin: 0 0 8px; }
+  code { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 13px;
+         background: var(--code); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  pre { background: var(--code); padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+  pre code { background: none; padding: 0; word-break: normal; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .note { background: var(--warn-soft); color: var(--fg); border-left: 3px solid var(--warn); padding: 10px 14px; border-radius: 6px; margin: 14px 0; max-width: 68ch; }
+  .note strong { color: var(--warn); }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; background: var(--surface); }
+  tr:last-child td { border-bottom: none; }
+  td:first-child { white-space: nowrap; }
+
+  /* Flow-Diagramm */
+  .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; margin: 16px 0; }
+  .node { flex: 1 1 150px; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .node b { display: block; font-family: "Space Grotesk", system-ui, sans-serif; font-size: 15px; }
+  .node span { font-size: 13px; color: var(--muted); }
+  .node.hl { border-color: var(--accent); background: var(--accent-soft); }
+  .arrow { align-self: center; color: var(--muted); font-size: 18px; }
+  @media (max-width: 640px) { .arrow { display: none; } .flow { flex-direction: column; } .node { flex-basis: auto; } }
+
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .steps li { counter-increment: s; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 12px 52px; position: relative; max-width: none; }
+  .steps li::before { content: counter(s); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%;
+                      background: var(--accent); color: var(--bg); font-weight: 600; font-size: 13px; display: grid; place-items: center; }
+  .steps li b { display: block; }
+
+  .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .tag.var { background: var(--code); color: var(--fg); }
+  footer { margin-top: 40px; font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Healthtracker Infrastruktur</h1>
+<p class="lead">Wie die App aufgebaut ist, wie sie ausgeliefert wird und welche Werte wo eingetragen werden.</p>
+
+<h2>1. Überblick</h2>
+<div class="flow" aria-label="Ablauf vom Entwickeln bis zur App">
+  <div class="node"><b>VS Code (lokal)</b><span>Code schreiben, lokal testen</span></div>
+  <div class="arrow" aria-hidden="true">&rarr;</div>
+  <div class="node"><b>GitHub</b><span>privates Repo, Branch main</span></div>
+  <div class="arrow" aria-hidden="true">&rarr;</div>
+  <div class="node hl"><b>GitHub Actions</b><span>Tests, Image-Prüfung, Webhook</span></div>
+  <div class="arrow" aria-hidden="true">&rarr;</div>
+  <div class="node hl"><b>Coolify</b><span>auf dem Hostinger-VPS, baut und startet</span></div>
+  <div class="arrow" aria-hidden="true">&rarr;</div>
+  <div class="node"><b>Browser</b><span>healthtracker.slapshot75.cloud</span></div>
+</div>
+<div class="flow">
+  <div class="node"><b>Supabase (gehostet)</b><span>Anmeldung (Auth), Daten (REST), RLS</span></div>
+  <div class="arrow" aria-hidden="true">&harr;</div>
+  <div class="node"><b>Browser</b><span>spricht direkt mit Supabase, die App liefert nur die Oberfläche</span></div>
+</div>
+
+<div class="card">
+  <p style="margin:0 0 6px"><b>Komponenten</b></p>
+  <ul style="margin:0; padding-left:18px">
+    <li><b>Hostinger VPS</b> mit Coolify. Ein Server, auf dem alle Apps laufen.</li>
+    <li><b>Coolify</b> baut das Docker-Image aus dem Repo und startet den Container. Traefik (in Coolify eingebaut) leitet die Domain an den Container und holt das TLS-Zertifikat.</li>
+    <li><b>Application</b> in Coolify, Name <code>healthtracker:main-…</code>. Build über das <code>Dockerfile</code>, Port <code>80</code>, Domain <code>healthtracker.slapshot75.cloud</code>.</li>
+    <li><b>GitHub App</b> (in Coolify unter Sources) verbindet das private Repo mit Coolify.</li>
+    <li><b>Supabase</b> bleibt vorerst gehostet. Die App spricht direkt mit Supabase, nicht über den VPS.</li>
+  </ul>
+</div>
+
+<h2>2. Was beim Deploy passiert</h2>
+<ol class="steps">
+  <li><b>Lokal arbeiten</b>Änderungen in VS Code, lokal mit <code>npm run check</code> und <code>npx playwright test</code> prüfen.</li>
+  <li><b>Push auf main</b>GitHub startet den Workflow <code>Test &amp; Deploy</code>.</li>
+  <li><b>Job test</b>Syntax-Check, Playwright-Tests (101 Tests). Ein Fehler stoppt alles danach.</li>
+  <li><b>Job deploy, Teil 1</b>Docker-Image wird gebaut und kurz gestartet. Antwortet der Container nicht, bricht der Job ab.</li>
+  <li><b>Job deploy, Teil 2</b>Die Pipeline ruft den Coolify-Webhook auf (mit API-Token). Coolify baut das Image neu und startet es.</li>
+  <li><b>Job smoke</b>Nur wenn <code>APP_URL</code> gesetzt ist. Wartet bis zu 5 Minuten, bis die ausgelieferte <code>index.html</code> denselben Hash hat wie im Repo.</li>
+</ol>
+<p>Im Container passiert beim Start noch ein Schritt: <code>deploy/40-inject.sh</code> schreibt <code>SUPABASE_URL</code> und <code>SUPABASE_ANON_KEY</code> aus den Coolify-Umgebungsvariablen in <code>js/supabase.js</code>. Die Keys stehen daher nicht im Image und nicht im Repo.</p>
+
+<h2>3. Keys und Werte: wo, wofür</h2>
+<p>Die Tabelle zeigt nur Namen und Zweck. Die Werte selbst gehören in die jeweilige Stelle, nicht in ein Dokument oder einen Chat.</p>
+<div class="tablewrap">
+<table>
+  <thead>
+    <tr><th>Name</th><th>Wo eintragen</th><th>Wofür</th><th>Wert</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><span class="tag">Secret</span> <code>COOLIFY_WEBHOOK_URL</code></td>
+      <td>GitHub → Settings → Secrets and variables → Actions → Tab <b>Secrets</b></td>
+      <td>Deploy-URL der Application, die die Pipeline aufruft</td>
+      <td><code>https://&lt;coolify-domain&gt;/api/v1/deploy?uuid=&lt;APP-UUID&gt;&amp;force=false</code></td>
+    </tr>
+    <tr>
+      <td><span class="tag">Secret</span> <code>COOLIFY_API_TOKEN</code></td>
+      <td>GitHub → Actions → Tab <b>Secrets</b></td>
+      <td>Bearer-Token für die Coolify-API, Berechtigung zum Deployen</td>
+      <td>Coolify → Keys &amp; Tokens → API tokens. Nur einmal sichtbar, sofort kopieren.</td>
+    </tr>
+    <tr>
+      <td><span class="tag var">Variable</span> <code>APP_URL</code></td>
+      <td>GitHub → Actions → Tab <b>Variables</b></td>
+      <td>Adresse für den Live-Check im Smoke-Job (optional)</td>
+      <td><code>https://healthtracker.slapshot75.cloud</code></td>
+    </tr>
+    <tr>
+      <td><span class="tag var">Env</span> <code>SUPABASE_URL</code></td>
+      <td>Coolify → Application → Environment Variables (nur Runtime, <b>Build</b> aus)</td>
+      <td>Supabase-Projekt-URL, wird beim Container-Start eingesetzt</td>
+      <td><code>https://sqcdjemmerejltbncqrs.supabase.co</code></td>
+    </tr>
+    <tr>
+      <td><span class="tag var">Env</span> <code>SUPABASE_ANON_KEY</code></td>
+      <td>Coolify → Application → Environment Variables (nur Runtime)</td>
+      <td>Öffentlicher Schlüssel für den Browser (RLS begrenzt den Zugriff)</td>
+      <td>Supabase → Project Settings → API: publishable key (oder legacy anon key)</td>
+    </tr>
+    <tr>
+      <td>GitHub-Variable</td>
+      <td>—</td>
+      <td>Nicht nötig: es gibt nur die oben genannten Einträge</td>
+      <td>—</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<div class="note">
+  <strong>Nie eintragen:</strong> den <code>service_role</code>- bzw. <code>secret</code>-Key von Supabase. Er umgeht die RLS und gehört in keine App, keinen Browser und keine Pipeline.
+</div>
+
+<h3>Lokal (nicht im Repo)</h3>
+<ul>
+  <li><code>js/local-config.js</code> (in <code>.gitignore</code>): <code>LOCAL_SUPABASE_URL</code> und <code>LOCAL_SUPABASE_KEY</code> für die Entwicklung mit <code>start.sh</code>.</li>
+  <li><code>selfhost/.env</code> (in <code>.gitignore</code>): Zugangsdaten für den vorbereiteten Selbst-Hosting-Stack. Die App nutzt ihn noch nicht.</li>
+</ul>
+
+<h2>4. Wo du die Werte findest</h2>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Was</th><th>Wo</th></tr></thead>
+  <tbody>
+    <tr><td>Application-UUID</td><td>Coolify → Application: die Kennung nach dem Doppelpunkt im Namen (z. B. <code>healthtracker:main-&lt;UUID&gt;</code>), bzw. in der Adressleiste nach <code>/application/</code>.</td></tr>
+    <tr><td>Coolify-Domain</td><td>Die Adresse, unter der du Coolify im Browser öffnest.</td></tr>
+    <tr><td>Supabase-Keys</td><td>Supabase → Project Settings → API</td></tr>
+    <tr><td>Container-Logs</td><td>Coolify → Application → Logs. Auf dem VPS: <code>docker ps</code> und <code>docker logs &lt;ID&gt;</code></td></tr>
+    <tr><td>Pipeline-Lauf</td><td>GitHub → Actions → Test &amp; Deploy. Mit <b>Re-run all jobs</b> erneut starten.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>5. Im Alltag</h2>
+<ol class="steps">
+  <li><b>Änderung machen</b>In VS Code, Tests lokal laufen lassen.</li>
+  <li><b>Commit und Push</b>Auf <code>main</code>. Die Pipeline startet automatisch.</li>
+  <li><b>Warten</b>Im Tab Actions prüfen. Grün heißt: getestet, gebaut, deployt, live geprüft.</li>
+  <li><b>Kontrollieren</b>Die App im Browser öffnen und einmal Strg+Shift+R drücken.</li>
+</ol>
+<p>Coolify deployt nicht selbst bei Push (Auto-Deploy ist aus). Ein Deploy ohne Pipeline geht über den Button <b>Deploy</b> in der Application.</p>
+
+<h2>6. Fehlerbilder</h2>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Symptom</th><th>Ursache und Abhilfe</th></tr></thead>
+  <tbody>
+    <tr><td>Seite zeigt „Site not available“ (503)</td><td>Keine Application antwortet unter dieser Domain. Domain in Coolify prüfen, Application neu starten. Außerdem: Die Domain darf nicht an einer zweiten Resource hängen.</td></tr>
+    <tr><td>Container startet nicht, Log: „SUPABASE_URL fehlt“</td><td>Coolify-Umgebungsvariablen fehlen oder sind leer.</td></tr>
+    <tr><td>Build-Fehler „Dockerfile: no such file“</td><td>Die Änderungen sind nicht auf GitHub. Commit und Push fehlen.</td></tr>
+    <tr><td>Smoke-Job: „Startseite ist aktuell ausgeliefert“ fehlgeschlagen</td><td>Die Adresse in <code>APP_URL</code> stimmt nicht oder der Container läuft nicht. Adresse exakt prüfen, Logs ansehen.</td></tr>
+    <tr><td>Deploy-Job: „Secrets fehlen“</td><td><code>COOLIFY_WEBHOOK_URL</code> oder <code>COOLIFY_API_TOKEN</code> fehlt in den GitHub-Secrets.</td></tr>
+    <tr><td>Webhook antwortet mit 401</td><td>Token falsch oder ohne Deploy-Berechtigung. Neu erstellen.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>7. Offene Punkte</h2>
+<ul>
+  <li><b>Coolify, Service „Web“</b> (nginx, Compose): nicht mehr benötigt, prüfen und ggf. stoppen oder löschen. Nur nach Bestätigung löschen.</li>
+  <li><b>Coolify, www-Domain</b> der Application: „DNS mismatch“. Entfernen, falls die www-Adresse nicht gebraucht wird.</li>
+  <li><b>GitHub Pages</b>: unter Settings → Pages abschalten, damit keine zweite Version erreichbar ist.</li>
+  <li><b>Selbst-Hosting-Stack</b> (<code>selfhost/</code>): vorbereitet, aber nicht aktiv. Erst relevant, wenn Supabase ersetzt werden soll.</li>
+  <li><b>CLAUDE.md</b>: Der Deployment-Abschnitt ist aktualisiert, bei künftigen Änderungen mit pflegen.</li>
+</ul>
+
+<footer>Stand: 28.11.2026. Werte sind absichtlich nicht enthalten. Keys nur in den genannten Stellen eintragen.</footer>
+
+</main>
+</body>
+</html>
