@@ -26,7 +26,7 @@ TABLE_ARGS=""
 for t in $TABLES; do TABLE_ARGS="$TABLE_ARGS --table=public.$t"; done
 docker run --rm -e SRC="$SUPABASE_DB_URL" postgres:17-alpine \
   sh -c "pg_dump \"\$SRC\" --data-only --no-owner --no-privileges $TABLE_ARGS" \
-  | grep -v -E '^\\(un)?restrict ' > "$DUMP"
+  | grep -v -E '^\\(un)?restrict ' | grep -v -E '^SET transaction_timeout' > "$DUMP"
 echo "    $(wc -l < "$DUMP") Zeilen exportiert"
 
 echo "2/4 Ziel-Tabellen leeren (Basisdaten aus init werden ersetzt) …"
