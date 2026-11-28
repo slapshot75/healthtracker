@@ -1,0 +1,47 @@
+#!/bin/sh
+# Kopiert die Daten (Public-Schema) aus dem Supabase-Projekt in den laufenden Selfhost-Stack.
+# Aufruf (Repo-Wurzel, Stack läuft, Schema ist durch init-Skripte angelegt):
+#   SUPABASE_DB_URL='postgresql://postgres.<ref>:<PASSWORT>@<host>:5432/postgres' \
+#     sh selfhost/migrate-from-supabase.sh
+# Die URL kommt aus dem Supabase-Dashboard (Connect → Direct / Session pooler) und
+# wird nur als Umgebungsvariable übergeben, nie gespeichert.
+#
+# Ablauf: pg_dump (Data-only, Container postgres:15; \restrict-Zeilen entfernt) → Ziel-Tabellen leeren →
+# Import → Sequenzen auf max(id) setzen. Auth-Benutzer wird NICHT kopiert (siehe README).
+set -eu
+
+: "${SUPABASE_DB_URL:?SUPABASE_DB_URL fehlt (Supabase Dashboard → Connect)}"
+
+COMPOSE="docker compose -f selfhost/docker-compose.yml --env-file selfhost/.env"
+TABLES="purin_history purin_today walk_history indoor_history lebensmittel"
+DUMP=$(mktemp)
+
+echo "1/4 Export aus Supabase …"
+TABLE_ARGS=""
+for t in $TABLES; do TABLE_ARGS="$TABLE_ARGS --table=public.$t"; done
+docker run --rm -e SRC="$SUPABASE_DB_URL" postgres:15-alpine \
+  sh -c "pg_dump \"\$SRC\" --data-only --no-owner --no-privileges $TABLE_ARGS" \
+  | grep -v -E '^\\(un)?restrict ' > "$DUMP"
+echo "    $(wc -l < "$DUMP") Zeilen exportiert"
+
+echo "2/4 Ziel-Tabellen leeren (Basisdaten aus init werden ersetzt) …"
+$COMPOSE exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c \
+  "TRUNCATE $(echo $TABLES | sed 's/ /, /g') RESTART IDENTITY;"
+
+echo "3/4 Import …"
+$COMPOSE exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d postgres < "$DUMP"
+
+echo "4/4 Sequenzen auf höchste id setzen …"
+for t in $TABLES; do
+  $COMPOSE exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d postgres -q -c \
+    "SELECT setval(pg_get_serial_sequence('public.$t', 'id'), COALESCE((SELECT MAX(id) FROM public.$t), 0) + 1, false);" >/dev/null
+done
+
+echo "Zeilen je Tabelle im Ziel:"
+for t in $TABLES; do
+  printf '  %-18s ' "$t"
+  $COMPOSE exec -T db psql -U postgres -d postgres -tAc "SELECT COUNT(*) FROM public.$t"
+done
+
+rm -f "$DUMP"
+echo "Fertig. Dump-Datei wieder gelöscht."

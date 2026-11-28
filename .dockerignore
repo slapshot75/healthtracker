@@ -9,7 +9,8 @@ e2e
 node_modules
 playwright-report
 test-results
-selfhost
+selfhost/*
+!selfhost/web
 supabase
 scripts
 **/.env

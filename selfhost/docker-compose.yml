@@ -67,8 +67,6 @@ services:
     environment:
       PUBLIC_URL: ${PUBLIC_URL}
       ANON_KEY: ${ANON_KEY}
-    ports:
-      - "8080:80"
 
 volumes:
   db-data:
