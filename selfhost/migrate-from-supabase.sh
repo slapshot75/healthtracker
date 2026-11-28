@@ -2,6 +2,7 @@
 # Kopiert die Daten (Public-Schema) aus dem Supabase-Projekt in den laufenden Selfhost-Stack.
 # Aufruf (Repo-Wurzel, Stack läuft, Schema ist durch init-Skripte angelegt):
 #   SUPABASE_DB_URL='postgresql://postgres.<ref>:<PASSWORT>@<host>:5432/postgres' \
+#   COMPOSE_PROJECT=ry117mf4dr6g1be7c4fzptvw \
 #     sh selfhost/migrate-from-supabase.sh
 # Die URL kommt aus dem Supabase-Dashboard (Connect → Direct / Session pooler) und
 # wird nur als Umgebungsvariable übergeben, nie gespeichert.
@@ -12,7 +13,11 @@ set -eu
 
 : "${SUPABASE_DB_URL:?SUPABASE_DB_URL fehlt (Supabase Dashboard → Connect)}"
 
-COMPOSE="docker compose -f selfhost/docker-compose.yml --env-file selfhost/.env"
+# Auf Coolify läuft der Stack unter einem eigenen Projektnamen: COMPOSE_PROJECT=<Coolify-UUID>.
+# Die .env ist dort nicht als Datei vorhanden (Variablen kommen aus Coolify), daher optional.
+ENVF=""
+[ -f selfhost/.env ] && ENVF="--env-file selfhost/.env"
+COMPOSE="docker compose ${COMPOSE_PROJECT:+-p $COMPOSE_PROJECT} -f selfhost/docker-compose.yml $ENVF"
 TABLES="purin_history purin_today walk_history indoor_history lebensmittel"
 DUMP=$(mktemp)
 
