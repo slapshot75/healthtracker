@@ -223,10 +223,10 @@
 
 <h2>7. Offene Punkte</h2>
 <ul>
-  <li><b>Application <code>healthtracker:website</code></b> (alte Supabase-Version, gestoppt): nach Bestätigung in Coolify löschen.</li>
+  <li><b>Application <code>healthtracker:website</code></b> (alte Supabase-Version): gestoppt, nicht gelöscht. Zum Löschen Konfiguration und Deploy-Historie gehen verloren. Das nur nach ausdrücklicher Bestätigung tun.</li>
   <li><b>Supabase-Projekt</b> <code>sqcdjemmerejltbncqrs</code>: als Sicherung halten, danach pausieren.</li>
   <li><b>Pipeline-Variable <code>APP_URL</code></b>: auf <code>https://healthtracker.slapshot75.cloud</code> setzen, damit der Smoke-Test läuft.</li>
-  <li><b>Server</b>: vier Container <code>healthtracker-*-1</code> laufen außerhalb von Coolify. Klären, ob sie weg können.</li>
+  <li><b>Server</b>: <code>traefik-madv-traefik-1</code> startet in einer Schleife neu. Gehört nicht zu Coolify, Logs prüfen. Der Dienst <code>web-embmsffdradwdsamntm25lgo</code> (Projekt <code>slapshot75.cloud</code>) ist unbekannt, klären.</li>
   <li><b>Coolify, www-Domain</b> der alten Application: „DNS mismatch“. Entfernen, falls die www-Adresse nicht gebraucht wird.</li>
   <li><b>GitHub Pages</b>: unter Settings → Pages abschalten, damit keine zweite Version erreichbar ist.</li>
   <li><b>CLAUDE.md</b>: Der Deployment-Abschnitt beschreibt den Stack. Bei künftigen Änderungen mit pflegen.</li>
