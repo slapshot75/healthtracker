@@ -1,0 +1,16 @@
+.git
+.github
+.vscode
+.devcontainer
+.archify
+architecture
+docs
+e2e
+node_modules
+playwright-report
+test-results
+selfhost
+supabase
+scripts
+**/.env
+**/local-config.js

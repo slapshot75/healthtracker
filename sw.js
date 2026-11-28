@@ -2,7 +2,7 @@
 // Same-Origin (HTML, CSS, JS, Icons): Network-first, Cache als Fallback,
 // damit Updates sofort ankommen. CDN (Chart.js, feste Version): Cache-first.
 // Supabase und alle anderen Anfragen werden nicht berührt (Daten bleiben live).
-const CACHE = 'healthcheck-v28';
+const CACHE = 'healthcheck-v29';
 const CDN_HOST = 'cdnjs.cloudflare.com';
 
 self.addEventListener('install', (event) => {
@@ -28,6 +28,12 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // Selbst gehostet läuft die API unter derselben Domain (/rest/v1, /auth/v1).
+  // Diese Antworten sind Daten und dürfen nie aus dem Cache kommen.
+  if (url.origin === self.location.origin && (url.pathname.startsWith('/rest/v1/') || url.pathname.startsWith('/auth/v1/'))) {
+    return;
+  }
 
   if (url.origin === self.location.origin) {
     event.respondWith(

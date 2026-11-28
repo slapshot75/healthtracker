@@ -1,9 +1,11 @@
 # Gesundheitstools – Purin & Gehrechner
 
 ## Projektübersicht
-Persönliche Gesundheits-Web-App mit zwei Hauptbereichen:
-1. **Purin-Lebensmitteldatenbank** mit Tagesverbrauchsrechner, Historie und Verlauf
-2. **Gehrechner** mit Berechnung von Strecke, Höhenmeter, Kalorien, Herzfrequenz etc.
+Persönliche Gesundheits-Web-App mit vier Seiten (`switchPage`: `purin` / `walk` / `indoor` / `summary`):
+1. **Lebensmittel & Purin** – Lebensmitteldatenbank mit Tagesverbrauchsrechner, Historie und Verlauf
+2. **Gehrechner** – Strecke, Höhenmeter, Kalorien, Herzfrequenz etc.
+3. **Indoor-Rad** – Leistung (Watt, NP, FTP), TSS, IF, kJ und kcal
+4. **Gesamtverbrauch** – Kalorienbilanz (aufgenommen gegen verbraucht) mit Grundverbrauch, Aktivität und Verlauf
 
 ---
 
@@ -18,11 +20,14 @@ healthtracker/
 ├── css/
 │   └── styles.css          # Alle CSS-Regeln
 ├── js/
-│   ├── app.js              # Alle JavaScript-Funktionen + Datenbasis (~2460 Zeilen)
+│   ├── app.js              # Alle JavaScript-Funktionen + Datenbasis (~3400 Zeilen)
 │   ├── supabase.js         # Alle Supabase-Zugriffe (SupabaseSync), lädt vor app.js
 │   ├── pwa.js              # Registriert den Service Worker
 │   └── local-config.js     # Nur lokal: Supabase-Keys für Live Server (.gitignore!)
-├── .github/workflows/deploy.yml  # CI/CD Pipeline für GitHub Pages (Test → Deploy → Smoke)
+├── Dockerfile              # Produktions-Image (nginx) für Coolify
+├── deploy/                 # nginx.conf + 40-inject.sh (Keys beim Container-Start)
+├── selfhost/               # Vorbereiteter Supabase-Ersatz (Compose, siehe selfhost/README.md)
+├── .github/workflows/deploy.yml  # CI/CD: Test → Image prüfen → Coolify-Deploy → Smoke
 ├── e2e/                    # Playwright-Tests (*.spec.js) + support/ (Supabase-Attrappe, Fixtures)
 ├── playwright.config.js    # Testkonfiguration (Zeitzone Europe/Berlin, Locale de-DE)
 ├── supabase/               # SQL: supabase_setup.sql (einmalig) + datierte Migrationen
@@ -33,24 +38,34 @@ healthtracker/
 
 ## Deployment
 
-- **Hosting:** GitHub Pages → `https://slapshot75.github.io/healthtracker/`
-- **Branch:** `main`
-- **Pipeline:** `.github/workflows/deploy.yml` injiziert Supabase-Keys via `sed` in `js/supabase.js` (`js/app.js` wird unverändert kopiert)
-- **Supabase-Keys** werden NICHT im Repository gespeichert — nur als GitHub Secrets
-- **Pages-Source muss „GitHub Actions“ sein** (Settings → Pages). Mit „Deploy from a branch“ veröffentlicht GitHub zusätzlich die Rohdateien mit Platzhaltern; die Anmeldung scheitert dann mit 405.
-- **Drei Jobs:** `test` (Syntax-Check `npm run check`, dann E2E) → `deploy` (bricht ab, wenn ein Secret fehlt oder ein Platzhalter übrig bleibt) → `smoke` (prüft die Live-Seite: `CACHE`-Version aus `sw.js` ist ausgeliefert, kein Platzhalter in `js/supabase.js`). Der Smoke-Job vergleicht die `CACHE`-Version, deshalb `CACHE` bei jeder Änderung hochzählen.
+- **Hosting:** Hostinger-VPS mit Coolify (`app.deine-domain.de`, Domain in Coolify eingetragen). GitHub Pages wird nicht mehr genutzt.
+- **Branch:** `main` (privates Repo, verbunden über die GitHub App in Coolify)
+- **Build:** `Dockerfile` im Root (nginx:alpine). `deploy/40-inject.sh` setzt beim Container-Start `SUPABASE_URL` und `SUPABASE_ANON_KEY` aus den Coolify-Umgebungsvariablen in `js/supabase.js`. Keys stehen nicht im Image und nicht im Repo.
+- **Coolify-Auto-Deploy ist aus.** Deploys laufen nur über die Pipeline, damit kein ungetesteter Stand live geht.
+- **Pipeline:** `.github/workflows/deploy.yml` (generisch, in jedem Repo mit `Dockerfile` nutzbar). Jobs: `test` (`npm run check --if-present`, Playwright falls `playwright.config.js` existiert) → `deploy` (Image bauen und Start prüfen, dann Coolify-Deploy-Webhook auslösen) → `smoke` (nur wenn `APP_URL` gesetzt: ausgelieferte `index.html` hat denselben SHA-256 wie im Repo).
+- **Service Worker:** `/rest/v1/` und `/auth/v1/` werden nie gecacht (Daten bleiben live). `CACHE` in `sw.js` bei jeder Änderung hochzählen.
 
-### GitHub Secrets
+### GitHub-Konfiguration (Settings → Secrets and variables → Actions)
+| Typ | Name | Beschreibung |
+|-----|------|-------------|
+| Secret | `COOLIFY_WEBHOOK_URL` | Deploy-URL der Application: `https://<coolify>/api/v1/deploy?uuid=<UUID>&force=false` |
+| Secret | `COOLIFY_API_TOKEN` | Coolify-API-Token mit Deploy-Berechtigung |
+| Variable | `APP_URL` | öffentliche URL, z. B. `https://app.deine-domain.de` (optional, für Live-Check) |
+
+### Coolify-Umgebungsvariablen (Application → Environment Variables, nur Runtime)
 | Key | Beschreibung |
 |-----|-------------|
 | `SUPABASE_URL` | `https://sqcdjemmerejltbncqrs.supabase.co` |
-| `SUPABASE_ANON_KEY` | anon public key (beginnt mit `eyJ...`) |
+| `SUPABASE_ANON_KEY` | publishable (bzw. anon) key aus dem Supabase-Dashboard |
 
 ### Platzhalter in js/supabase.js
 ```javascript
-const SUPABASE_URL = 'SUPABASE_URL_PLACEHOLDER';   // wird von Pipeline ersetzt
-const SUPABASE_KEY = 'SUPABASE_KEY_PLACEHOLDER';   // wird von Pipeline ersetzt
+const SUPABASE_URL = 'SUPABASE_URL_PLACEHOLDER';   // wird beim Container-Start ersetzt (deploy/40-inject.sh)
+const SUPABASE_KEY = 'SUPABASE_KEY_PLACEHOLDER';   // wird beim Container-Start ersetzt (deploy/40-inject.sh)
 ```
+
+### Selbst gehosteter Stack (vorbereitet, noch nicht aktiv)
+`selfhost/` enthält einen Docker-Compose-Stack mit Postgres, PostgREST und GoTrue als Supabase-Ersatz. Siehe `selfhost/README.md`. Die App nutzt ihn bisher nicht.
 
 ---
 
@@ -64,6 +79,7 @@ const SUPABASE_KEY = 'SUPABASE_KEY_PLACEHOLDER';   // wird von Pipeline ersetzt
 | `purin_history` | Gespeicherte Tage (Purin-Tracker) | `ts` |
 | `purin_today` | Aktueller Tagesverbrauch | `user_id` |
 | `walk_history` | Gespeicherte Geh-Einheiten | `ts` |
+| `indoor_history` | Gespeicherte Indoor-Rad-Einheiten (Migration `supabase/2026-11-09-indoor-history.sql`) | `ts` |
 | `lebensmittel` | Custom Foods + gecachte Basisdaten | `(user_id, name)` |
 
 - RLS ist **aktiv** (Migration `supabase/2026-11-09-auth-rls.sql`): Zugriff nur für die Rolle `authenticated`, also nur mit Login. Der Anon-Key allein hat keinen Zugriff. `supabase/supabase_setup.sql` enthält noch den alten Stand ohne RLS und muss für neue Projekte durch die Migration ergänzt werden.
@@ -191,6 +207,7 @@ Einziger Ort mit HTTP-Zugriffen gegen Supabase. Lädt vor `app.js`. Stellt das O
 - Intern: `request(method, table, {query, body, prefer})` — wirft bei Status ≥ 300 mit `"<status>: <text>"`; `replaceByTs` (PATCH, dann INSERT wenn kein Treffer), `deleteByTs`, `clearTable` für Tabellen mit UNIQUE auf `ts`
 - `saveDay({ts, date, items, totals})` / `deleteDay(ts)` / `clearDays()` — Purin-Historie (`purin_history`)
 - `saveWalk({ts, date, data})` / `deleteWalk(ts)` / `clearWalks()` / `pullWalks()` — Geh-Historie (`walk_history`)
+- `saveIndoor({ts, date, data})` / `deleteIndoor(ts)` / `clearIndoor()` / `pullIndoor()` — Indoor-Rad (`indoor_history`)
 - `pushToday({ts, items, settings})` / `pullToday()` — Tagesverbrauch (`purin_today`, UNIQUE auf `user_id`)
 - `saveSettings(settings)` — setzt nur die Spalte `settings` von `purin_today` (items und ts bleiben); ohne Zeile wird eine leere angelegt
 - `pullDays()` — Purin-Historie lesen (letzte 90 Tage, neueste zuerst)
@@ -204,12 +221,12 @@ Fehler werden nicht in `js/supabase.js` angezeigt. Der Aufrufer entscheidet, ob 
 
 ### Live-Sync
 - `liveRefresh()` — Holt aktuelle Daten von Supabase ohne vollständigen Sync
-  - Wird aufgerufen: beim Laden, bei `window focus`, bei `visibilitychange`
+  - Wird aufgerufen: beim Laden, bei `window focus`, bei `visibilitychange` und alle 5 Sekunden (`setInterval`)
   - Aktualisiert Tracker, Purin-Historie und Walk-Historie falls Änderungen vorliegen
 
 ### Gesamtverbrauch (Seite `summary`)
 - `renderSummary()` — Kalorienbilanz aus dem Serverstand (`pullDays`, `pullToday`, `pullWalks`, `pullIndoor`); ohne Anmeldung nur ein Hinweis
-- `buildSummaryDaily(days, today, burnRows)` — Kalorien je Tag: Aufnahme aus `purin_history` (ohne heute) + `purin_today`, Verbrauch aus Gehrechner und Indoor-Rad plus Grundverbrauch. Karten (`renderSummary`) und Verlauf nutzen dieselben Tageswerte
+- `buildSummaryDaily(days, today, burnRows)` — Kalorien je Tag: Aufnahme aus `purin_history` (ohne heute) + `purin_today`, Verbrauch aus Gehrechner, Indoor-Rad und Aktivität (`burnRows`, je Zeile `{ts, data: {kcal}}`) plus Grundverbrauch. Karten (`renderSummary`) und Verlauf nutzen dieselben Tageswerte
 - **Grundverbrauch ohne Sport:** `_baseBurn` (`{value, ts}`, `localStorage` `purin_base_burn`), `saveBaseBurn()`, `applyRemoteBaseBurn(settings)`. Fester kcal-Wert je Tag, angerechnet an jedem Tag mit Aufnahme oder Einheit sowie heute; ohne Wert bleibt das Verhalten unverändert. Settings-Felder `base_burn`, `base_burn_ts`, neuerer Zeitstempel gewinnt
 - **Aktivität:** `_activity` (`{days: {'YYYY-MM-DD': kcal}, ts}`, `localStorage` `purin_activity`), `showActivityInput()`, `saveActivity()`, `applyRemoteActivity(settings)`, `activityBurnRows()`. Freier kcal-Wert je Tag (Datumsfeld, Standard heute), geht wie Gehrechner/Indoor als Verbrauchszeile in `buildSummaryDaily`. Settings-Felder `activity`, `activity_ts`; die ganze Liste gilt als ein Wert, neuerer Zeitstempel gewinnt
 - `renderSummaryChart()` / `initSummaryDateRange(keys)` / `resetSummaryDateRange()` — Verlauf: ein Balkendiagramm, je Tag „Aufgenommen“ und „Verbraucht“ nebeneinander; die Differenz steht als Zahl im Tooltip (`afterBody`) und in `#schart-diff` (Summe nur über Tage mit beiden Werten). Tage ohne Eintrag sind Lücken, keine Nullen
@@ -222,6 +239,17 @@ Fehler werden nicht in `js/supabase.js` angezeigt. Der Aufrufer entscheidet, ob 
 - `saveWalkDay()` — Berechnung in Walk-Historie speichern
 - Formeln: ACSM Walking Formula, Karvonen Herzfrequenz
 
+### Indoor-Rad
+- `INDOOR_HISTORY_KEY` = `'purin_indoor_history'`, `INDOOR_METRIC_CONFIG` — Metriken für den Indoor-Chart
+- `switchIndoorTab(name)` — Tabs (Rechner / Historie / Verlauf)
+- `readIndoorInputs(p)` / `computeIndoor(v)` / `calcIndoor()` — Eingaben lesen und rechnen: IF = NP / FTP, TSS = s·NP·IF / (FTP·36), kJ = Watt·s / 1000, kcal = kJ / Wirkungsgrad / 4,184
+- `indoorSliderChanged(numId)` / `syncIndoorSliders()` — Schieberegler und Zahlenfelder abgleichen
+- `getIndoorHistory()` / `renderIndoorHistory()` / `toggleIndoorRide(ts)` — Historie
+- `saveIndoorRide()` / `deleteIndoorRide(ts)` / `clearIndoorHistory()` — Speichern und Löschen (localStorage + Supabase `indoor_history`)
+- `openNewIndoorDayModal()` / `openEditIndoorModal(ts)` / `closeEditIndoorModal(e)` / `calcIndoorEdit()` / `saveEditIndoorRide()` — Einheiten nachtragen und bearbeiten
+- `renderIndoorChart()` / `initIndoorDateRange()` / `resetIndoorDateRange()` — Verlauf
+- `isIndoorSynced()` / `markIndoorSynced()` — Erstmigrations-Marker
+
 ### Diagramme
 - `renderChart()` — Purin-Verlaufsdiagramm mit Chart.js
 - `renderWalkChart()` — Walk-Verlaufsdiagramm mit Chart.js
@@ -232,7 +260,7 @@ Fehler werden nicht in `js/supabase.js` angezeigt. Der Aufrufer entscheidet, ob 
 - `WALK_METRIC_CONFIG` — Metriken für Walk-Chart (km, kcal, steps, etc.)
 
 ### UI
-- `switchPage(name)` — Zwischen Seiten wechseln (purin / walk)
+- `switchPage(name)` — Zwischen Seiten wechseln (purin / walk / indoor / summary)
 - `switchTab(name)` — Tracker-Tabs (tracker / history / chart)
 - `switchWalkTab(name)` — Walk-Tabs (calc / history / chart)
 - `showToast(msg, duration)` — Kurze Statusmeldungen
@@ -256,8 +284,8 @@ git add .
 git commit -m "Feature/Fix: Beschreibung"
 git push origin main   # Remote heißt hier "origin" (https://github.com/slapshot75/healthtracker.git)
 
-# 3. Pipeline abwarten (~3 Min, Tests + Deploy + Smoke) → grün ✓
-# 4. App aufrufen: https://slapshot75.github.io/healthtracker/
+# 3. Pipeline abwarten (Tests, Image-Prüfung, Coolify-Deploy, Smoke) → grün ✓
+# 4. App aufrufen: APP_URL (Repo-Variable, z. B. https://app.deine-domain.de)
 # 5. Ctrl+Shift+R für Hard Reload
 ```
 
@@ -269,13 +297,13 @@ git push origin main   # Remote heißt hier "origin" (https://github.com/slapsho
 - **Branch heißt `main`** → in `.github/workflows/deploy.yml` definiert
 - **Platzhalter-Check** in `SupabaseSync.isConfigured()` nutzt `.includes('PLACEHOLDER')` statt direktem Vergleich, weil `sed` ALLE Vorkommen ersetzt
 - **ts wird normalisiert** auf `00:00:00` des Tages via `getDayTs()` → verhindert doppelte Einträge in Supabase
-- **Live-Sync** läuft passiv im Hintergrund (kein Polling-Interval) — nur bei Fokuswechsel
+- **Live-Sync** läuft im Hintergrund: bei Fokuswechsel und zusätzlich alle 5 Sekunden (`setInterval(liveRefresh, 5000)`)
 - **`data[]`** ist immer `currentBaseData + customFoods` — nie direkt schreiben, `mergeCustomFoods()` verwenden
 - **`lebensmittel`** Tabelle: `user_id='__base__'` für Basisdaten (read-only), eigene `user_id` für Custom Foods — UNIQUE auf `(user_id, name)`
 - **`js/local-config.js`** — für lokale Entwicklung gedacht; steht in `.gitignore` und wird nie committet. **Achtung:** `index.html` bindet die Datei derzeit nicht ein, lokal ohne Pipeline ist Cloud-Sync daher aus. Auf GitHub Pages werden Keys durch die Pipeline ersetzt
 - **XSS-Schutz in inline-Handlern** — alle dynamischen Werte in `onclick`/`oninput`-Attributen (item.id, day.ts, d.ts, d._customIdx) werden mit `Number()` erzwungen, damit manipulierte localStorage-Einträge keinen Code einschleusen können
 - **Theme-Toggle** — `data-theme="dark|light"` auf `<html>` überschreibt `@media (prefers-color-scheme)` mit höherer CSS-Spezifität; Anti-Flash-Script im `<head>` setzt `data-theme` vor CSS-Rendering aus localStorage; Charts rufen `isDarkMode()` auf statt direkt `matchMedia`
-- **PWA** — `manifest.json`, `sw.js`, `icons/` und `js/pwa.js` müssen in `.github/workflows/deploy.yml` mitkopiert werden. Neue Dateien in der App-Shell-Liste von `sw.js` ergänzen und `CACHE` bei Änderungen hochzählen.
+- **PWA** — `manifest.json`, `sw.js`, `icons/` und `js/pwa.js` müssen im `Dockerfile` mitkopiert werden. Neue Dateien in der App-Shell-Liste von `sw.js` ergänzen und `CACHE` bei Änderungen hochzählen.
 - **Content-Security-Policy** steht als `<meta>` in `index.html` (GitHub Pages kann keine Header setzen). Sie enthält den Supabase-Host und die cdnjs-URL fest: bei Projektwechsel oder neuem CDN-Skript die Policy anpassen. `'unsafe-inline'` für Skripte bleibt, solange 138 Inline-Handler im HTML/JS stehen. `e2e/csp.spec.js` prüft die Policy im Browser (Playwright läuft mit `bypassCSP: true`, der CSP-Test überschreibt das).
 - **Abhängigkeiten** — neue Pakete oder CDN-Skripte nur nach Prüfung laut `docs/dependency-policy.md` (Standardfunktionen zuerst, feste Versionen, Entwicklungs-Tools bleiben in `devDependencies`)
 
@@ -312,4 +340,4 @@ git push origin main   # Remote heißt hier "origin" (https://github.com/slapsho
 - Alle Geräte mit derselben Konfiguration teilen sich dieselben Daten (nach Anmeldung)
 - **Server überschreibt immer** die lokalen Daten beim Download
 - **Erstmigration nur einmal:** Lokale Daten werden bei leerem Server nur hochgeladen, solange das Gerät diese Datenart noch nie synchronisiert hat (Marker `purin_synced_purin` / `purin_synced_walk` / `purin_synced_foods` / `purin_indoor_synced` im `localStorage`). Danach bedeutet ein leerer Server „auf einem anderen Gerät gelöscht“ und der lokale Stand wird geleert. Ein Gerät, das offline neue Einträge angelegt hat, verliert diese beim nächsten Abgleich, wenn der Server leer ist.
-- **Live-Sync** aktualisiert automatisch bei Fensterwechsel (kein manueller Trigger nötig)
+- **Live-Sync** aktualisiert automatisch bei Fensterwechsel und alle 5 Sekunden (kein manueller Trigger nötig)

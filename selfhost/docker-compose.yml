@@ -1,0 +1,74 @@
+# Selbst gehosteter Supabase-Ersatz: Postgres + PostgREST (REST) + GoTrue (Auth) + nginx (App)
+# Start: node gen-keys.mjs > .env && docker compose up -d --build
+name: healthtracker
+
+services:
+  db:
+    image: supabase/postgres:15.8.1.085
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REST_DB_PASSWORD: ${REST_DB_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./db/init/00-roles.sh:/docker-entrypoint-initdb.d/00-roles.sh:ro
+      - ../supabase/supabase_setup.sql:/docker-entrypoint-initdb.d/10-setup.sql:ro
+      - ../supabase/2026-11-09-indoor-history.sql:/docker-entrypoint-initdb.d/15-indoor-history.sql:ro
+      - ../supabase/2026-11-09-auth-rls.sql:/docker-entrypoint-initdb.d/20-auth-rls.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      retries: 20
+
+  auth:
+    image: supabase/gotrue:v2.164.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: ${PUBLIC_URL}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${AUTH_DB_PASSWORD}@db:5432/postgres
+      GOTRUE_SITE_URL: ${PUBLIC_URL}
+      GOTRUE_URI_ALLOW_LIST: ${PUBLIC_URL}
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+
+  rest:
+    image: postgrest/postgrest:v12.2.3
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${REST_DB_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+
+  web:
+    build:
+      context: ..
+      dockerfile: selfhost/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - auth
+      - rest
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL}
+      ANON_KEY: ${ANON_KEY}
+    ports:
+      - "8080:80"
+
+volumes:
+  db-data:

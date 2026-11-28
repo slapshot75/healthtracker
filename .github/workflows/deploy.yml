@@ -1,5 +1,12 @@
 name: Test & Deploy
 
+# Generische Pipeline für jedes Repo mit Dockerfile im Root. Repo-spezifisch sind nur:
+#   Secret  COOLIFY_WEBHOOK_URL   Deploy-URL der Coolify-Application (mit uuid)
+#   Secret  COOLIFY_API_TOKEN     Coolify-API-Token mit Deploy-Berechtigung
+#   Variable APP_URL              öffentliche URL, z. B. https://app.deine-domain.de (optional, für Live-Check)
+# Tests laufen nur, wenn die Dateien dafür existieren (package.json, playwright.config.js).
+# Coolify selbst deployt NICHT bei Push (Auto-Deploy in Coolify ausschalten).
+
 on:
   push:
     branches:
@@ -7,12 +14,10 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: false
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -25,24 +30,29 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Node.js einrichten
+        if: hashFiles('package.json') != ''
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
       - name: Abhängigkeiten installieren
+        if: hashFiles('package.json') != ''
         run: npm ci
 
-      - name: Syntax prüfen
-        run: npm run check
+      - name: Syntax prüfen (falls Script vorhanden)
+        if: hashFiles('package.json') != ''
+        run: npm run check --if-present
 
       - name: Playwright-Browser installieren
+        if: hashFiles('playwright.config.js') != ''
         run: npx playwright install --with-deps chromium
 
       - name: E2E-Tests ausführen
+        if: hashFiles('playwright.config.js') != ''
         run: npx playwright test
 
       - name: Test-Report hochladen
-        if: always()
+        if: always() && hashFiles('playwright.config.js') != ''
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
@@ -52,63 +62,48 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    outputs:
-      page_url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Dateien zusammenstellen und Keys einsetzen
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      - name: Docker-Image bauen und Start prüfen
         run: |
-          mkdir -p public/css public/js
-
-          cp css/styles.css public/css/styles.css
-          cp index.html public/index.html
-          cp manifest.json sw.js public/
-          mkdir -p public/icons && cp icons/*.png public/icons/
-          cp js/pwa.js public/js/pwa.js
-
-          # Platzhalter nur in der Supabase-Datei ersetzen, app.js unverändert kopieren
-          sed "s|SUPABASE_URL_PLACEHOLDER|${SUPABASE_URL}|g" js/supabase.js \
-            | sed "s|SUPABASE_KEY_PLACEHOLDER|${SUPABASE_ANON_KEY}|g" \
-            > public/js/supabase.js
-          cp js/app.js public/js/app.js
-
-          # Verifikation: bricht den Deploy ab, statt eine kaputte Seite zu veröffentlichen
-          fail=0
-          check() { if eval "$2"; then echo "OK $1"; else echo "::error::FEHLT $1"; fail=1; fi; }
-          check "Secret SUPABASE_URL"      '[ -n "$SUPABASE_URL" ]'
-          check "Secret SUPABASE_ANON_KEY" '[ -n "$SUPABASE_ANON_KEY" ]'
-          check "Supabase-URL eingesetzt"  'grep -q "supabase.co" public/js/supabase.js'
-          check "Supabase-Key eingesetzt"  'grep -q "eyJ" public/js/supabase.js'
-          check "kein Platzhalter übrig"   '! grep -qE "SUPABASE_(URL|KEY)_PLACEHOLDER" public/js/supabase.js'
-          for f in index.html css/styles.css js/supabase.js js/app.js js/pwa.js manifest.json sw.js icons/apple-touch-icon.png; do
-            check "$f" "[ -s public/$f ]"
+          docker build -t app:ci .
+          # Dummy-Werte für Umgebungsvariablen, damit Startskripte durchlaufen
+          docker run -d --name ci-app -p 8081:80 \
+            -e SUPABASE_URL=https://ci.example.invalid \
+            -e SUPABASE_ANON_KEY=ci-dummy-key app:ci
+          for i in $(seq 1 15); do
+            curl -fsS -o /dev/null http://localhost:8081/ && break
+            sleep 1
           done
-          exit $fail
+          if curl -fsS -o /dev/null http://localhost:8081/; then
+            echo "OK Container startet und liefert Startseite"
+            docker rm -f ci-app >/dev/null
+          else
+            echo "::error::Container antwortet nicht. Log:"
+            docker logs ci-app || true
+            docker rm -f ci-app >/dev/null
+            exit 1
+          fi
 
-      - name: Pages konfigurieren
-        uses: actions/configure-pages@v5
+      - name: Coolify auslösen
+        env:
+          COOLIFY_WEBHOOK_URL: ${{ secrets.COOLIFY_WEBHOOK_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+        run: |
+          if [ -z "$COOLIFY_WEBHOOK_URL" ] || [ -z "$COOLIFY_API_TOKEN" ]; then
+            echo "::error::Secrets COOLIFY_WEBHOOK_URL oder COOLIFY_API_TOKEN fehlen"
+            exit 1
+          fi
+          curl -fsS -H "Authorization: Bearer $COOLIFY_API_TOKEN" "$COOLIFY_WEBHOOK_URL"
+          echo "Coolify-Deploy angestoßen"
 
-      - name: Artifact hochladen
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: public
-
-      - name: Deployen
-        id: deployment
-        uses: actions/deploy-pages@v4
-
-  # Prüft die veröffentlichte Seite: richtige Version live, Keys eingesetzt
+  # Live-Check: läuft nur, wenn APP_URL gesetzt ist.
+  # Vergleicht die ausgelieferte index.html mit der im Repo (per SHA-256).
   smoke:
     needs: deploy
+    if: vars.APP_URL != ''
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -116,24 +111,20 @@ jobs:
 
       - name: Live-Seite prüfen
         env:
-          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+          APP_URL: ${{ vars.APP_URL }}
         run: |
-          base="${PAGE_URL%/}"
-          want="$(grep -o "healthcheck-v[0-9]*" sw.js | head -1)"
-          echo "Prüfe $base, erwartet $want"
-          # Die Auslieferung braucht nach dem Deploy einen Moment: bis zu 3 Minuten warten
-          for i in $(seq 1 18); do
-            live="$(curl -fsS "$base/sw.js?t=$i" | grep -o "healthcheck-v[0-9]*" | head -1 || true)"
+          base="${APP_URL%/}"
+          want="$(sha256sum index.html | cut -d' ' -f1)"
+          echo "Prüfe $base, erwarteter Hash $want"
+          # Coolify braucht nach dem Deploy einen Moment: bis zu 5 Minuten warten
+          for i in $(seq 1 30); do
+            live="$(curl -fsS "$base/index.html?t=$i" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)"
             [ "$live" = "$want" ] && break
-            echo "Versuch $i: live ist '$live'"
+            echo "Versuch $i: noch nicht aktuell"
             sleep 10
           done
           fail=0
           check() { if eval "$2"; then echo "OK $1"; else echo "::error::FEHLT $1"; fail=1; fi; }
-          curl -fsS "$base/js/supabase.js?t=$RANDOM" -o supabase.live.js || true
-          check "Version $want ist live"       '[ "$live" = "$want" ]'
-          check "Startseite erreichbar"        'curl -fsS -o /dev/null "$base/"'
-          check "app.js erreichbar"            'curl -fsS -o /dev/null "$base/js/app.js"'
-          check "Supabase-URL eingesetzt"      'grep -q "supabase.co" supabase.live.js'
-          check "kein Platzhalter ausgeliefert" '! grep -qE "SUPABASE_(URL|KEY)_PLACEHOLDER" supabase.live.js'
+          check "Startseite ist aktuell ausgeliefert" '[ "$live" = "$want" ]'
+          check "Startseite erreichbar"               'curl -fsS -o /dev/null "$base/"'
           exit $fail
