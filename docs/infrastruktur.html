@@ -89,24 +89,25 @@
   <div class="arrow" aria-hidden="true">&rarr;</div>
   <div class="node hl"><b>GitHub Actions</b><span>Tests, Image-Prüfung, Webhook</span></div>
   <div class="arrow" aria-hidden="true">&rarr;</div>
-  <div class="node hl"><b>Coolify</b><span>auf dem Hostinger-VPS, baut und startet</span></div>
+  <div class="node hl"><b>Coolify</b><span>auf dem Hostinger-VPS, baut und startet den Stack</span></div>
   <div class="arrow" aria-hidden="true">&rarr;</div>
   <div class="node"><b>Browser</b><span>healthtracker.slapshot75.cloud</span></div>
 </div>
 <div class="flow">
-  <div class="node"><b>Supabase (gehostet)</b><span>Anmeldung (Auth), Daten (REST), RLS</span></div>
+  <div class="node hl"><b>Stack auf dem VPS</b><span>nginx (App, /auth/v1, /rest/v1) → GoTrue (Anmeldung), PostgREST (Daten) → Postgres</span></div>
   <div class="arrow" aria-hidden="true">&harr;</div>
-  <div class="node"><b>Browser</b><span>spricht direkt mit Supabase, die App liefert nur die Oberfläche</span></div>
+  <div class="node"><b>Browser</b><span>lädt die App, spricht über dieselbe Domain mit der API</span></div>
 </div>
 
 <div class="card">
   <p style="margin:0 0 6px"><b>Komponenten</b></p>
   <ul style="margin:0; padding-left:18px">
     <li><b>Hostinger VPS</b> mit Coolify. Ein Server, auf dem alle Apps laufen.</li>
-    <li><b>Coolify</b> baut das Docker-Image aus dem Repo und startet den Container. Traefik (in Coolify eingebaut) leitet die Domain an den Container und holt das TLS-Zertifikat.</li>
-    <li><b>Application</b> in Coolify, Name <code>healthtracker:main-…</code>. Build über das <code>Dockerfile</code>, Port <code>80</code>, Domain <code>healthtracker.slapshot75.cloud</code>.</li>
+    <li><b>Coolify</b> baut die Images aus dem Repo und startet die Container. Traefik (in Coolify eingebaut) leitet die Domain an den Dienst <code>web</code> und holt das TLS-Zertifikat.</li>
+    <li><b>Compose-Ressource</b> <code>healthtracker:postgres</code> in Coolify. Base Directory <code>/selfhost</code>, Compose-Datei <code>docker-compose.yml</code>. Vier Dienste: <code>db</code> (Postgres), <code>auth</code> (GoTrue), <code>rest</code> (PostgREST), <code>web</code> (App mit nginx). Domain <code>healthtracker.slapshot75.cloud</code> hängt am Dienst <code>web</code>.</li>
+    <li><b>Init-Skripte</b> stecken im Datenbank-Image (<code>selfhost/db/Dockerfile</code>), nicht als Bind-Mount. Sie laufen nur bei leerem Volume.</li>
     <li><b>GitHub App</b> (in Coolify unter Sources) verbindet das private Repo mit Coolify.</li>
-    <li><b>Supabase</b> bleibt vorerst gehostet. Die App spricht direkt mit Supabase, nicht über den VPS.</li>
+    <li><b>Supabase</b> ist nicht mehr angebunden. Das Projekt dient nur noch als Sicherung der alten Daten.</li>
   </ul>
 </div>
 
@@ -114,12 +115,12 @@
 <ol class="steps">
   <li><b>Lokal arbeiten</b>Änderungen in VS Code, lokal mit <code>npm run check</code> und <code>npx playwright test</code> prüfen.</li>
   <li><b>Push auf main</b>GitHub startet den Workflow <code>Test &amp; Deploy</code>.</li>
-  <li><b>Job test</b>Syntax-Check, Playwright-Tests (101 Tests). Ein Fehler stoppt alles danach.</li>
-  <li><b>Job deploy, Teil 1</b>Docker-Image wird gebaut und kurz gestartet. Antwortet der Container nicht, bricht der Job ab.</li>
-  <li><b>Job deploy, Teil 2</b>Die Pipeline ruft den Coolify-Webhook auf (mit API-Token). Coolify baut das Image neu und startet es.</li>
+  <li><b>Job test</b>Syntax-Check und Playwright-Tests. Ein Fehler stoppt alles danach.</li>
+  <li><b>Job deploy, Teil 1</b>Docker-Image des Repos wird gebaut und kurz gestartet. Antwortet der Container nicht, bricht der Job ab.</li>
+  <li><b>Job deploy, Teil 2</b>Die Pipeline ruft den Coolify-Webhook der Compose-Ressource auf (mit API-Token). Coolify holt den Commit, baut die Images neu und startet den Stack. Die Datenbank-Daten bleiben erhalten, weil das Volume bestehen bleibt.</li>
   <li><b>Job smoke</b>Nur wenn <code>APP_URL</code> gesetzt ist. Wartet bis zu 5 Minuten, bis die ausgelieferte <code>index.html</code> denselben Hash hat wie im Repo.</li>
 </ol>
-<p>Im Container passiert beim Start noch ein Schritt: <code>deploy/40-inject.sh</code> schreibt <code>SUPABASE_URL</code> und <code>SUPABASE_ANON_KEY</code> aus den Coolify-Umgebungsvariablen in <code>js/supabase.js</code>. Die Keys stehen daher nicht im Image und nicht im Repo.</p>
+<p>Beim Start von <code>web</code> schreibt <code>selfhost/web/40-inject.sh</code> die Werte <code>PUBLIC_URL</code> und <code>ANON_KEY</code> aus den Coolify-Umgebungsvariablen in <code>js/supabase.js</code>. Die Keys stehen daher nicht im Image und nicht im Repo.</p>
 
 <h2>3. Keys und Werte: wo, wofür</h2>
 <p>Die Tabelle zeigt nur Namen und Zweck. Die Werte selbst gehören in die jeweilige Stelle, nicht in ein Dokument oder einen Chat.</p>
@@ -132,8 +133,8 @@
     <tr>
       <td><span class="tag">Secret</span> <code>COOLIFY_WEBHOOK_URL</code></td>
       <td>GitHub → Settings → Secrets and variables → Actions → Tab <b>Secrets</b></td>
-      <td>Deploy-URL der Application, die die Pipeline aufruft</td>
-      <td><code>https://&lt;coolify-domain&gt;/api/v1/deploy?uuid=&lt;APP-UUID&gt;&amp;force=false</code></td>
+      <td>Deploy-URL der Compose-Ressource, die die Pipeline aufruft</td>
+      <td><code>https://&lt;coolify-domain&gt;/api/v1/deploy?uuid=&lt;RESSOURCEN-UUID&gt;&amp;force=false</code></td>
     </tr>
     <tr>
       <td><span class="tag">Secret</span> <code>COOLIFY_API_TOKEN</code></td>
@@ -148,35 +149,35 @@
       <td><code>https://healthtracker.slapshot75.cloud</code></td>
     </tr>
     <tr>
-      <td><span class="tag var">Env</span> <code>SUPABASE_URL</code></td>
-      <td>Coolify → Application → Environment Variables (nur Runtime, <b>Build</b> aus)</td>
-      <td>Supabase-Projekt-URL, wird beim Container-Start eingesetzt</td>
-      <td><code>https://sqcdjemmerejltbncqrs.supabase.co</code></td>
+      <td><span class="tag var">Env</span> <code>PUBLIC_URL</code></td>
+      <td>Coolify → Compose-Ressource → Environment Variables (nur Runtime)</td>
+      <td>Öffentliche Adresse der App. Wird in GoTrue als Site-URL und in der App als API-Adresse genutzt.</td>
+      <td><code>https://healthtracker.slapshot75.cloud</code> (ohne Schrägstrich am Ende)</td>
     </tr>
     <tr>
-      <td><span class="tag var">Env</span> <code>SUPABASE_ANON_KEY</code></td>
-      <td>Coolify → Application → Environment Variables (nur Runtime)</td>
-      <td>Öffentlicher Schlüssel für den Browser (RLS begrenzt den Zugriff)</td>
-      <td>Supabase → Project Settings → API: publishable key (oder legacy anon key)</td>
+      <td><span class="tag var">Env</span> <code>ANON_KEY</code></td>
+      <td>Coolify → Compose-Ressource → Environment Variables (nur Runtime)</td>
+      <td>Öffentlicher Schlüssel für den Browser. Die RLS-Regeln begrenzen den Zugriff auf angemeldete Nutzer.</td>
+      <td>Aus <code>selfhost/.env</code> übernehmen</td>
     </tr>
     <tr>
-      <td>GitHub-Variable</td>
-      <td>—</td>
-      <td>Nicht nötig: es gibt nur die oben genannten Einträge</td>
-      <td>—</td>
+      <td><span class="tag var">Env</span> <code>POSTGRES_PASSWORD</code>, <code>REST_DB_PASSWORD</code>, <code>AUTH_DB_PASSWORD</code>, <code>JWT_SECRET</code></td>
+      <td>Coolify → Compose-Ressource → Environment Variables (nur Runtime)</td>
+      <td>Datenbank-Passwörter und JWT-Signierschlüssel. Müssen zu den Rollen in der Datenbank passen.</td>
+      <td>Aus <code>selfhost/.env</code> übernehmen</td>
     </tr>
   </tbody>
 </table>
 </div>
 
 <div class="note">
-  <strong>Nie eintragen:</strong> den <code>service_role</code>- bzw. <code>secret</code>-Key von Supabase. Er umgeht die RLS und gehört in keine App, keinen Browser und keine Pipeline.
+  <strong>Nie eintragen:</strong> <code>SERVICE_KEY</code> (Admin-Schlüssel von GoTrue) gehört in keine App, keinen Browser und keine Pipeline. Er wird nur von Hand für Admin-Aufrufe wie das Anlegen von Benutzern verwendet. Ebenso wenig gehören die Datenbank-Passwörter in den Chat.
 </div>
 
 <h3>Lokal (nicht im Repo)</h3>
 <ul>
-  <li><code>js/local-config.js</code> (in <code>.gitignore</code>): <code>LOCAL_SUPABASE_URL</code> und <code>LOCAL_SUPABASE_KEY</code> für die Entwicklung mit <code>start.sh</code>.</li>
-  <li><code>selfhost/.env</code> (in <code>.gitignore</code>): Zugangsdaten für den vorbereiteten Selbst-Hosting-Stack. Die App nutzt ihn noch nicht.</li>
+  <li><code>selfhost/.env</code> (in <code>.gitignore</code>): alle Zugangsdaten des Stacks. Quelle für die Werte in Coolify.</li>
+  <li><code>js/local-config.js</code> (in <code>.gitignore</code>): <code>LOCAL_SUPABASE_URL</code> und <code>LOCAL_SUPABASE_KEY</code> überschreiben lokal die Backend-Adresse, z. B. für <code>start.sh</code>.</li>
 </ul>
 
 <h2>4. Wo du die Werte findest</h2>
@@ -184,10 +185,10 @@
 <table>
   <thead><tr><th>Was</th><th>Wo</th></tr></thead>
   <tbody>
-    <tr><td>Application-UUID</td><td>Coolify → Application: die Kennung nach dem Doppelpunkt im Namen (z. B. <code>healthtracker:main-&lt;UUID&gt;</code>), bzw. in der Adressleiste nach <code>/application/</code>.</td></tr>
+    <tr><td>Ressourcen-UUID</td><td>Coolify → Compose-Ressource: die Kennung im Namen bzw. in der Adressleiste nach <code>/application/</code> (aktuell <code>ry117mf4dr6g1be7c4fzptvw</code>).</td></tr>
     <tr><td>Coolify-Domain</td><td>Die Adresse, unter der du Coolify im Browser öffnest.</td></tr>
-    <tr><td>Supabase-Keys</td><td>Supabase → Project Settings → API</td></tr>
-    <tr><td>Container-Logs</td><td>Coolify → Application → Logs. Auf dem VPS: <code>docker ps</code> und <code>docker logs &lt;ID&gt;</code></td></tr>
+    <tr><td>Stack-Keys</td><td><code>selfhost/.env</code> auf deinem Rechner. Nicht aus dem Repo, nicht aus dem Chat.</td></tr>
+    <tr><td>Container-Logs</td><td>Auf dem VPS: <code>docker ps -a --filter "name=ry117"</code> und <code>docker logs &lt;Container&gt;</code>. Dienst <code>web</code> ist der nginx-Container.</td></tr>
     <tr><td>Pipeline-Lauf</td><td>GitHub → Actions → Test &amp; Deploy. Mit <b>Re-run all jobs</b> erneut starten.</td></tr>
   </tbody>
 </table>
@@ -200,30 +201,35 @@
   <li><b>Warten</b>Im Tab Actions prüfen. Grün heißt: getestet, gebaut, deployt, live geprüft.</li>
   <li><b>Kontrollieren</b>Die App im Browser öffnen und einmal Strg+Shift+R drücken.</li>
 </ol>
-<p>Coolify deployt nicht selbst bei Push (Auto-Deploy ist aus). Ein Deploy ohne Pipeline geht über den Button <b>Deploy</b> in der Application.</p>
+<p>Coolify deployt nicht selbst bei Push (Auto-Deploy ist aus). Ein Deploy ohne Pipeline geht über den Button <b>Deploy</b> in der Compose-Ressource.</p>
 
 <h2>6. Fehlerbilder</h2>
 <div class="tablewrap">
 <table>
   <thead><tr><th>Symptom</th><th>Ursache und Abhilfe</th></tr></thead>
   <tbody>
-    <tr><td>Seite zeigt „Site not available“ (503)</td><td>Keine Application antwortet unter dieser Domain. Domain in Coolify prüfen, Application neu starten. Außerdem: Die Domain darf nicht an einer zweiten Resource hängen.</td></tr>
-    <tr><td>Container startet nicht, Log: „SUPABASE_URL fehlt“</td><td>Coolify-Umgebungsvariablen fehlen oder sind leer.</td></tr>
-    <tr><td>Build-Fehler „Dockerfile: no such file“</td><td>Die Änderungen sind nicht auf GitHub. Commit und Push fehlen.</td></tr>
-    <tr><td>Smoke-Job: „Startseite ist aktuell ausgeliefert“ fehlgeschlagen</td><td>Die Adresse in <code>APP_URL</code> stimmt nicht oder der Container läuft nicht. Adresse exakt prüfen, Logs ansehen.</td></tr>
+    <tr><td>Seite zeigt „Site not available“ (503)</td><td>Kein Dienst antwortet unter dieser Domain. Domain am Dienst <code>web</code> in Coolify prüfen, Ressource neu deployen. Die Domain darf nicht an einer zweiten Ressource hängen.</td></tr>
+    <tr><td>Anmeldung schlägt fehl, Auth-Log: „password authentication failed“</td><td>Datenbank-Passwörter in Coolify passen nicht zu den Rollen im Volume. Nur ohne Nutzerdaten: Container entfernen, Volume <code>…_db-data</code> löschen, neu deployen. Mit Nutzerdaten nicht ohne Sicherung tun.</td></tr>
+    <tr><td>Container startet nicht, Log: „PUBLIC_URL fehlt“ oder „ANON_KEY fehlt“</td><td>Umgebungsvariablen in der Compose-Ressource fehlen oder sind leer.</td></tr>
+    <tr><td>Dienst <code>db</code> wird nicht „healthy“, Log: „Is a directory“</td><td>Ein Init-Skript fehlt im Image. Das Skript muss in <code>selfhost/db/Dockerfile</code> eingetragen sein.</td></tr>
+    <tr><td>Build-Fehler „Dockerfile: no such file“ oder „not found“ beim Kopieren</td><td>Die Änderungen sind nicht auf GitHub, oder <code>.dockerignore</code> schließt die Datei aus.</td></tr>
+    <tr><td>Smoke-Job: „Startseite ist aktuell ausgeliefert“ fehlgeschlagen</td><td>Die Adresse in <code>APP_URL</code> stimmt nicht oder der Stack läuft nicht. Adresse exakt prüfen, Logs ansehen.</td></tr>
     <tr><td>Deploy-Job: „Secrets fehlen“</td><td><code>COOLIFY_WEBHOOK_URL</code> oder <code>COOLIFY_API_TOKEN</code> fehlt in den GitHub-Secrets.</td></tr>
     <tr><td>Webhook antwortet mit 401</td><td>Token falsch oder ohne Deploy-Berechtigung. Neu erstellen.</td></tr>
+    <tr><td>Migration: „password authentication“ oder pg_dump-Versionsfehler</td><td>Der Export braucht pg_dump 17 (Supabase läuft auf PostgreSQL 17). Die Verbindungs-URL muss der Session pooler sein (IPv4).</td></tr>
   </tbody>
 </table>
 </div>
 
 <h2>7. Offene Punkte</h2>
 <ul>
-  <li><b>Coolify, Service „Web“</b> (nginx, Compose): nicht mehr benötigt, prüfen und ggf. stoppen oder löschen. Nur nach Bestätigung löschen.</li>
-  <li><b>Coolify, www-Domain</b> der Application: „DNS mismatch“. Entfernen, falls die www-Adresse nicht gebraucht wird.</li>
+  <li><b>Application <code>healthtracker:website</code></b> (alte Supabase-Version, gestoppt): nach Bestätigung in Coolify löschen.</li>
+  <li><b>Supabase-Projekt</b> <code>sqcdjemmerejltbncqrs</code>: als Sicherung halten, danach pausieren.</li>
+  <li><b>Pipeline-Variable <code>APP_URL</code></b>: auf <code>https://healthtracker.slapshot75.cloud</code> setzen, damit der Smoke-Test läuft.</li>
+  <li><b>Server</b>: vier Container <code>healthtracker-*-1</code> laufen außerhalb von Coolify. Klären, ob sie weg können.</li>
+  <li><b>Coolify, www-Domain</b> der alten Application: „DNS mismatch“. Entfernen, falls die www-Adresse nicht gebraucht wird.</li>
   <li><b>GitHub Pages</b>: unter Settings → Pages abschalten, damit keine zweite Version erreichbar ist.</li>
-  <li><b>Selbst-Hosting-Stack</b> (<code>selfhost/</code>): vorbereitet, aber nicht aktiv. Erst relevant, wenn Supabase ersetzt werden soll.</li>
-  <li><b>CLAUDE.md</b>: Der Deployment-Abschnitt ist aktualisiert, bei künftigen Änderungen mit pflegen.</li>
+  <li><b>CLAUDE.md</b>: Der Deployment-Abschnitt beschreibt den Stack. Bei künftigen Änderungen mit pflegen.</li>
 </ul>
 
 <footer>Stand: 28.11.2026. Werte sind absichtlich nicht enthalten. Keys nur in den genannten Stellen eintragen.</footer>
