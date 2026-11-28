@@ -52,26 +52,25 @@ healthtracker/
 | Secret | `COOLIFY_API_TOKEN` | Coolify-API-Token mit Deploy-Berechtigung |
 | Variable | `APP_URL` | öffentliche URL, z. B. `https://app.deine-domain.de` (optional, für Live-Check) |
 
-### Coolify-Umgebungsvariablen (Application → Environment Variables, nur Runtime)
-| Key | Beschreibung |
-|-----|-------------|
-| `SUPABASE_URL` | `https://sqcdjemmerejltbncqrs.supabase.co` |
-| `SUPABASE_ANON_KEY` | publishable (bzw. anon) key aus dem Supabase-Dashboard |
+### Produktiv: Selbst gehosteter Stack (Coolify-Compose-Ressource `healthtracker:postgres`)
+Seit dem Umzug läuft die Live-App über `selfhost/docker-compose.yml` (Postgres, PostgREST, GoTrue, nginx). Die Ressource hat Base Directory `/selfhost` und die Domain `healthtracker.slapshot75.cloud` am Dienst `web`. Die frühere Application `healthtracker:website` ist gestoppt und wird nicht mehr genutzt.
+
+Coolify-Umgebungsvariablen der Compose-Ressource: `PUBLIC_URL`, `POSTGRES_PASSWORD`, `REST_DB_PASSWORD`, `AUTH_DB_PASSWORD`, `JWT_SECRET`, `ANON_KEY` (Werte aus `selfhost/.env`, nicht im Repo). `SERVICE_KEY` nur für Admin-Aufrufe von Hand.
 
 ### Platzhalter in js/supabase.js
 ```javascript
-const SUPABASE_URL = 'SUPABASE_URL_PLACEHOLDER';   // wird beim Container-Start ersetzt (deploy/40-inject.sh)
-const SUPABASE_KEY = 'SUPABASE_KEY_PLACEHOLDER';   // wird beim Container-Start ersetzt (deploy/40-inject.sh)
+const SUPABASE_URL = 'SUPABASE_URL_PLACEHOLDER';   // wird beim Container-Start ersetzt (selfhost/web/40-inject.sh: PUBLIC_URL)
+const SUPABASE_KEY = 'SUPABASE_KEY_PLACEHOLDER';   // wird beim Container-Start ersetzt (ANON_KEY)
 ```
 
-### Selbst gehosteter Stack (vorbereitet, noch nicht aktiv)
-`selfhost/` enthält einen Docker-Compose-Stack mit Postgres, PostgREST und GoTrue als Supabase-Ersatz. Siehe `selfhost/README.md`. Die App nutzt ihn bisher nicht.
+### Frühere Supabase-Cloud (abgelöst)
+Das Supabase-Projekt `sqcdjemmerejltbncqrs` war bis zum Umzug das Backend. Es wird nur noch als Sicherung gehalten und ist nicht mehr angebunden.
 
 ---
 
-## Supabase Datenbank
+## Datenbank (Postgres über PostgREST)
 
-**Projekt-URL:** `https://sqcdjemmerejltbncqrs.supabase.co`
+Das Schema kommt weiterhin aus `supabase/*.sql` (siehe `selfhost/db/Dockerfile`).
 
 ### Tabellen
 | Tabelle | Inhalt | Unique Key |

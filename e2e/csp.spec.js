@@ -4,11 +4,11 @@ import { test, expect } from './support/fixtures.js';
 test.use({ bypassCSP: false });
 
 test.describe('Content-Security-Policy', () => {
-  test('Policy ist gesetzt und erlaubt nur den Supabase-Host für Verbindungen', async ({ page }) => {
+  test('Policy ist gesetzt und erlaubt nur die eigene Domain für Verbindungen', async ({ page }) => {
     await page.goto('/');
     const csp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     expect(csp).toContain("default-src 'self'");
-    expect(csp).toContain("connect-src 'self' https://sqcdjemmerejltbncqrs.supabase.co");
+    expect(csp).toContain("connect-src 'self';");
     expect(csp).toContain("object-src 'none'");
   });
 
