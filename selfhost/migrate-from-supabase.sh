@@ -7,7 +7,7 @@
 # Die URL kommt aus dem Supabase-Dashboard (Connect → Direct / Session pooler) und
 # wird nur als Umgebungsvariable übergeben, nie gespeichert.
 #
-# Ablauf: pg_dump (Data-only, Container postgres:15; \restrict-Zeilen entfernt) → Ziel-Tabellen leeren →
+# Ablauf: pg_dump (Data-only, Container postgres:17; \restrict-Zeilen entfernt) → Ziel-Tabellen leeren →
 # Import → Sequenzen auf max(id) setzen. Auth-Benutzer wird NICHT kopiert (siehe README).
 set -eu
 
@@ -24,7 +24,7 @@ DUMP=$(mktemp)
 echo "1/4 Export aus Supabase …"
 TABLE_ARGS=""
 for t in $TABLES; do TABLE_ARGS="$TABLE_ARGS --table=public.$t"; done
-docker run --rm -e SRC="$SUPABASE_DB_URL" postgres:15-alpine \
+docker run --rm -e SRC="$SUPABASE_DB_URL" postgres:17-alpine \
   sh -c "pg_dump \"\$SRC\" --data-only --no-owner --no-privileges $TABLE_ARGS" \
   | grep -v -E '^\\(un)?restrict ' > "$DUMP"
 echo "    $(wc -l < "$DUMP") Zeilen exportiert"
